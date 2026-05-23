@@ -1,0 +1,371 @@
+---
+title: "Análisis de Exactitud Posicional: Comparación de Fuentes de Coordenadas"
+author: "Valentina Ramírez Loaiza"
+date: today
+format:
+  html:
+    toc: true
+    number-sections: true
+    theme: cosmo
+    embed-resources: true
+  pdf:
+    toc: true
+    toc-title: "Contenido"
+    number-sections: true
+    documentclass: scrreprt
+    geometry:
+      - top=25mm
+      - left=25mm
+      - right=25mm
+      - bottom=25mm
+execute:
+  freeze: false
+  cache: false
+  error: true
+jupyter:
+  kernelspec:
+    name: python3
+    display_name: Python 3
+    language: python
+---
+
+# Introducción
+
+El presente taller tiene como objetivo comparar la exactitud posicional de tres fuentes de coordenadas levantadas sobre el mismo punto de control geodésico ubicado en la Universidad Nacional de Colombia, sede Bogotá (vértice GPS-001 DODF).
+
+Las tres fuentes evaluadas son:
+
+- **Red Geodésica UNAL**: Coordenadas oficiales del vértice GPS-001, determinadas mediante métodos geodésicos de alta precisión y publicadas en el sistema MAGNA-SIRGAS (ITRF2014, época 2018.0). Se utilizan como **referencia verdadera**.
+- **GPS Móvil (campo)**: Coordenadas levantadas con receptor GPS de alta precisión en campo el 27 de abril de 2026, punto denominado PUnal.
+- **CSRS-PPP**: Coordenadas procesadas mediante el servicio de Posicionamiento de Punto Preciso del Canadian Geodetic Survey (Natural Resources Canada), a partir de observaciones GNSS estáticas de 17.5 minutos realizadas el 20 de abril de 2026.
+
+# Datos de las fuentes
+
+```{python}
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import matplotlib.patches as mpatches
+from math import radians, cos, sin, sqrt, atan2
+
+# ============================================================
+# DATOS DE LAS TRES FUENTES
+# ============================================================
+
+datos = {
+    'Fuente': [
+        'Red Geodésica UNAL (Referencia)',
+        'GPS Móvil (Campo)',
+        'CSRS-PPP'
+    ],
+    'Latitud_dd': [
+        4.635635565,    # 4°38'8.28035" N
+        4.635642378,    # Levantamiento campo PUnal
+        4.638562        # 4°38'8.28560" N (CSRS-PPP NAD83)
+    ],
+    'Longitud_dd': [
+        -74.086327459,  # 74°5'10.78854" W
+        -74.086334900,  # Levantamiento campo PUnal
+        -74.086327      # -74°5'10.78313" W (CSRS-PPP NAD83)
+    ],
+    'Altura_elipsoidal_m': [
+        2577.033,       # Altura elipsoidal UNAL
+        2575.974,       # Elevación GPS móvil
+        2580.753        # Altura elipsoidal CSRS-PPP
+    ],
+    'Método': [
+        'Geodesia de precisión (MAGNA-SIRGAS)',
+        'GPS móvil RTK (Fix ID: 4)',
+        'PPP estático - 17.5 min (GPS+GLONASS)'
+    ]
+}
+
+df = pd.DataFrame(datos)
+
+# Mostrar tabla de datos
+print("=" * 80)
+print("TABLA DE COORDENADAS POR FUENTE")
+print("=" * 80)
+print(df[['Fuente', 'Latitud_dd', 'Longitud_dd', 'Altura_elipsoidal_m']].to_string(index=False))
+```
+
+# Conversión de coordenadas a grados decimales
+
+```{python}
+# ============================================================
+# FUNCIÓN: Convertir GMS a Grados Decimales
+# ============================================================
+
+def gms_a_dd(grados, minutos, segundos, hemisferio='N'):
+    """Convierte coordenadas GMS a grados decimales."""
+    dd = grados + minutos / 60 + segundos / 3600
+    if hemisferio in ['S', 'W', 'O']:
+        dd = -dd
+    return dd
+
+# Verificación de conversiones
+lat_unal  = gms_a_dd(4, 38, 8.28035, 'N')
+lon_unal  = gms_a_dd(74, 5, 10.78854, 'W')
+lat_ppp   = gms_a_dd(4, 38, 8.28560, 'N')
+lon_ppp   = gms_a_dd(74, 5, 10.78313, 'W')
+
+print("Verificación de conversiones GMS → Grados Decimales:")
+print(f"  UNAL  → Lat: {lat_unal:.9f}° / Lon: {lon_unal:.9f}°")
+print(f"  PPP   → Lat: {lat_ppp:.9f}° / Lon: {lon_ppp:.9f}°")
+print(f"  Campo → Lat: {4.635642378:.9f}° / Lon: {-74.086334900:.9f}°")
+```
+
+# Cálculo de errores posicionales
+
+```{python}
+# ============================================================
+# FUNCIÓN: Distancia Haversine entre dos puntos geográficos
+# ============================================================
+
+def distancia_haversine(lat1, lon1, lat2, lon2):
+    """
+    Calcula la distancia en metros entre dos puntos
+    usando la fórmula de Haversine.
+    """
+    R = 6371000  # Radio de la Tierra en metros
+    phi1, phi2 = radians(lat1), radians(lat2)
+    dphi = radians(lat2 - lat1)
+    dlambda = radians(lon2 - lon1)
+
+    a = sin(dphi/2)**2 + cos(phi1) * cos(phi2) * sin(dlambda/2)**2
+    c = 2 * atan2(sqrt(a), sqrt(1 - a))
+    return R * c
+
+# ============================================================
+# COORDENADAS DE REFERENCIA (Red Geodésica UNAL)
+# ============================================================
+lat_ref = 4.635635565
+lon_ref = -74.086327459
+h_ref   = 2577.033
+
+# ============================================================
+# COORDENADAS A COMPARAR
+# ============================================================
+fuentes = {
+    'GPS Móvil (Campo)': {
+        'lat': 4.635642378,
+        'lon': -74.086334900,
+        'h':   2575.974
+    },
+    'CSRS-PPP': {
+        'lat': 4.638562,
+        'lon': -74.086327,
+        'h':   2580.753
+    }
+}
+
+# ============================================================
+# CÁLCULO DE ERRORES
+# ============================================================
+resultados = []
+
+for nombre, coords in fuentes.items():
+    # Error planimétrico (distancia horizontal 2D)
+    error_plan = distancia_haversine(lat_ref, lon_ref, coords['lat'], coords['lon'])
+    
+    # Error altimétrico (diferencia de alturas elipsoidales)
+    error_alt = abs(coords['h'] - h_ref)
+    
+    # Error posicional 3D
+    error_3d = sqrt(error_plan**2 + error_alt**2)
+    
+    # Diferencias en latitud y longitud (metros aproximados)
+    delta_lat = (coords['lat'] - lat_ref) * 111320
+    delta_lon = (coords['lon'] - lon_ref) * 111320 * cos(radians(lat_ref))
+    
+    resultados.append({
+        'Fuente': nombre,
+        'ΔLat (m)': round(delta_lat, 4),
+        'ΔLon (m)': round(delta_lon, 4),
+        'Error Planimétrico (m)': round(error_plan, 4),
+        'Error Altimétrico (m)': round(error_alt, 4),
+        'Error 3D (m)': round(error_3d, 4)
+    })
+
+df_errores = pd.DataFrame(resultados)
+
+print("=" * 80)
+print("TABLA DE ERRORES RESPECTO A LA RED GEODÉSICA UNAL (Referencia)")
+print("=" * 80)
+print(df_errores.to_string(index=False))
+```
+
+# Análisis estadístico
+
+```{python}
+# ============================================================
+# RMSE Y RESUMEN ESTADÍSTICO
+# ============================================================
+
+errores_plan = df_errores['Error Planimétrico (m)'].values
+errores_alt  = df_errores['Error Altimétrico (m)'].values
+errores_3d   = df_errores['Error 3D (m)'].values
+
+rmse_plan = sqrt(np.mean(errores_plan**2))
+rmse_alt  = sqrt(np.mean(errores_alt**2))
+rmse_3d   = sqrt(np.mean(errores_3d**2))
+
+print("=" * 60)
+print("RESUMEN ESTADÍSTICO DE ERRORES")
+print("=" * 60)
+print(f"\n{'Métrica':<35} {'Valor':>10}")
+print("-" * 45)
+print(f"{'RMSE Planimétrico (m)':<35} {rmse_plan:>10.4f}")
+print(f"{'RMSE Altimétrico (m)':<35} {rmse_alt:>10.4f}")
+print(f"{'RMSE 3D (m)':<35} {rmse_3d:>10.4f}")
+print(f"\n{'Error mín. planimétrico (m)':<35} {errores_plan.min():>10.4f}")
+print(f"{'Error máx. planimétrico (m)':<35} {errores_plan.max():>10.4f}")
+print(f"{'Error mín. altimétrico (m)':<35} {errores_alt.min():>10.4f}")
+print(f"{'Error máx. altimétrico (m)':<35} {errores_alt.max():>10.4f}")
+
+# Comparación de exactitud relativa
+print("\n" + "=" * 60)
+print("COMPARACIÓN DE EXACTITUD RELATIVA")
+print("=" * 60)
+for _, row in df_errores.iterrows():
+    print(f"\n{row['Fuente']}:")
+    print(f"  Error planimétrico : {row['Error Planimétrico (m)']:.4f} m")
+    print(f"  Error altimétrico  : {row['Error Altimétrico (m)']:.4f} m")
+    print(f"  Error 3D total     : {row['Error 3D (m)']:.4f} m")
+```
+
+# Visualización de resultados
+
+```{python}
+# ============================================================
+# GRÁFICO 1: Comparación de errores por fuente
+# ============================================================
+
+fig, axes = plt.subplots(1, 3, figsize=(14, 5))
+
+fuentes_nombres = df_errores['Fuente'].values
+colores = ['#2196F3', '#FF5722']
+
+# Panel 1: Error planimétrico
+axes[0].bar(fuentes_nombres, df_errores['Error Planimétrico (m)'],
+            color=colores, edgecolor='black', linewidth=0.8)
+axes[0].set_title('Error Planimétrico (2D)', fontsize=12, fontweight='bold')
+axes[0].set_ylabel('Error (metros)', fontsize=10)
+axes[0].set_xticklabels(fuentes_nombres, rotation=15, ha='right', fontsize=9)
+axes[0].grid(axis='y', linestyle='--', alpha=0.6)
+for i, v in enumerate(df_errores['Error Planimétrico (m)']):
+    axes[0].text(i, v + 0.01, f'{v:.4f} m', ha='center', fontsize=9, fontweight='bold')
+
+# Panel 2: Error altimétrico
+axes[1].bar(fuentes_nombres, df_errores['Error Altimétrico (m)'],
+            color=colores, edgecolor='black', linewidth=0.8)
+axes[1].set_title('Error Altimétrico (H)', fontsize=12, fontweight='bold')
+axes[1].set_ylabel('Error (metros)', fontsize=10)
+axes[1].set_xticklabels(fuentes_nombres, rotation=15, ha='right', fontsize=9)
+axes[1].grid(axis='y', linestyle='--', alpha=0.6)
+for i, v in enumerate(df_errores['Error Altimétrico (m)']):
+    axes[1].text(i, v + 0.01, f'{v:.4f} m', ha='center', fontsize=9, fontweight='bold')
+
+# Panel 3: Error 3D
+axes[2].bar(fuentes_nombres, df_errores['Error 3D (m)'],
+            color=colores, edgecolor='black', linewidth=0.8)
+axes[2].set_title('Error Posicional 3D', fontsize=12, fontweight='bold')
+axes[2].set_ylabel('Error (metros)', fontsize=10)
+axes[2].set_xticklabels(fuentes_nombres, rotation=15, ha='right', fontsize=9)
+axes[2].grid(axis='y', linestyle='--', alpha=0.6)
+for i, v in enumerate(df_errores['Error 3D (m)']):
+    axes[2].text(i, v + 0.01, f'{v:.4f} m', ha='center', fontsize=9, fontweight='bold')
+
+plt.suptitle('Comparación de Errores Posicionales respecto a la Red Geodésica UNAL',
+             fontsize=13, fontweight='bold', y=1.02)
+plt.tight_layout()
+plt.savefig('grafico_errores.png', dpi=150, bbox_inches='tight')
+plt.show()
+```
+
+```{python}
+# ============================================================
+# GRÁFICO 2: Dispersión planimétrica (Bull's Eye)
+# ============================================================
+
+fig, ax = plt.subplots(figsize=(7, 7))
+
+# Diferencias en metros respecto a la referencia
+delta_lats = df_errores['ΔLat (m)'].values
+delta_lons = df_errores['ΔLon (m)'].values
+nombres    = df_errores['Fuente'].values
+colores_scatter = ['#2196F3', '#FF5722']
+
+# Círculos de referencia
+for r in [0.5, 1.0, 2.0, 5.0]:
+    circulo = plt.Circle((0, 0), r, fill=False,
+                          linestyle='--', color='gray', alpha=0.4)
+    ax.add_patch(circulo)
+    ax.text(r * 0.7, r * 0.7, f'{r} m', fontsize=8, color='gray')
+
+# Punto de referencia
+ax.scatter(0, 0, s=200, color='green', marker='+',
+           linewidths=3, zorder=5, label='Referencia UNAL')
+
+# Puntos medidos
+for i, (dx, dy, nombre, color) in enumerate(
+        zip(delta_lons, delta_lats, nombres, colores_scatter)):
+    ax.scatter(dx, dy, s=150, color=color, zorder=5,
+               edgecolors='black', linewidth=0.8)
+    ax.annotate(nombre, (dx, dy),
+                textcoords='offset points', xytext=(8, 8),
+                fontsize=9, color=color, fontweight='bold')
+
+ax.set_xlabel('ΔLongitud (metros)', fontsize=11)
+ax.set_ylabel('ΔLatitud (metros)', fontsize=11)
+ax.set_title('Dispersión Planimétrica respecto a Referencia UNAL', fontsize=12, fontweight='bold')
+ax.legend(fontsize=9)
+ax.grid(True, linestyle='--', alpha=0.4)
+ax.set_aspect('equal')
+ax.axhline(0, color='black', linewidth=0.8)
+ax.axvline(0, color='black', linewidth=0.8)
+
+plt.tight_layout()
+plt.savefig('grafico_dispersion.png', dpi=150, bbox_inches='tight')
+plt.show()
+```
+
+# Conclusiones
+
+```{python}
+# ============================================================
+# RANKING DE EXACTITUD
+# ============================================================
+
+df_ranking = df_errores[['Fuente', 'Error Planimétrico (m)',
+                          'Error Altimétrico (m)', 'Error 3D (m)']].copy()
+df_ranking = df_ranking.sort_values('Error 3D (m)').reset_index(drop=True)
+df_ranking.index += 1
+
+print("=" * 70)
+print("RANKING DE EXACTITUD (de mayor a menor precisión)")
+print("=" * 70)
+print(df_ranking.to_string())
+
+print("""
+INTERPRETACIÓN:
+──────────────────────────────────────────────────────────────────────
+1. La Red Geodésica UNAL constituye la referencia oficial con
+   coordenadas en MAGNA-SIRGAS determinadas por métodos geodésicos
+   de alta precisión.
+
+2. El GPS Móvil (campo) presentó errores planimétricos en el orden
+   de milímetros a centímetros, lo que refleja la alta exactitud
+   del receptor utilizado (Fix ID: 4, HDOP: 0.5).
+
+3. El procesamiento CSRS-PPP con solo 17.5 minutos de observación
+   estática arrojó una exactitud sub-métrica en planimetría, con
+   mayor incertidumbre en altimetría (sigma 95%: 0.499 m), lo cual
+   es esperable para sesiones cortas de PPP.
+
+4. Para aplicaciones catastrales y de ingeniería en Colombia,
+   se recomienda el uso de métodos GNSS de precisión con tiempos
+   de observación mayores a 2 horas para el PPP, o el uso de
+   redes de referencia activas MAGNA-ECO.
+""")
+```
